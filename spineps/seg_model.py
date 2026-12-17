@@ -477,6 +477,27 @@ class SegmentationModelNNunet(SegmentationModel):
         return {OutputType.seg: seg_nii, OutputType.softmax_logits: softmax_logits}
 
 
+def _checkpoint_input_channels(checkpoint_path: str | Path) -> int | None:
+    """Input channel count of a 3D U-Net checkpoint, read from the first convolution's weight.
+
+    ``network.init_conv.weight`` has shape ``(dim, channels, 7, 7, 7)``, so its second axis is the channel
+    count the checkpoint was trained with. Returns None when the tensor is absent, which leaves the
+    constructor default in place.
+
+    Args:
+        checkpoint_path (str | Path): Path to the Lightning checkpoint.
+
+    Returns:
+        int | None: Number of input channels, or None if it cannot be read.
+    """
+    try:
+        state_dict = torch.load(checkpoint_path, map_location="cpu", weights_only=False).get("state_dict", {})
+        weight = state_dict.get("network.init_conv.weight")
+    except Exception:  # an unreadable checkpoint is reported by the loader below
+        return None
+    return None if weight is None else int(weight.shape[1])
+
+
 class SegmentationModelUnet3D(SegmentationModel):
     """SegmentationModel backed by a single-input 3D U-Net (PyTorch Lightning PLNet).
 
@@ -529,13 +550,21 @@ class SegmentationModelUnet3D(SegmentationModel):
             raise FileNotFoundError(
                 f"expected exactly one '*weights*.ckpt' checkpoint in {self.model_folder}, found {len(chktpath)}: {chktpath}"
             )
+        # The number of input channels is a constructor argument, and training runs that did not pass it
+        # explicitly have no `num_channels` in their saved hyperparameters. Restoring such a checkpoint then
+        # built the network with the default channel count and failed with a size mismatch on the first
+        # convolution, so the count is read back from the weights themselves.
+        overrides = {}
+        channels = _checkpoint_input_channels(chktpath[0])
+        if channels is not None:
+            overrides["num_channels"] = channels
         # Two U-Net wrappers are kept on purpose: released checkpoints exist for both the legacy
         # `spineps.architectures` PLNet and the current `spineps.architectures_new` one, and only the
         # weights themselves say which. Try the legacy layout first and fall back on a shape mismatch.
         try:
-            model = PLNet.load_from_checkpoint(checkpoint_path=chktpath[0], weights_only=False, map_location=self.device)
+            model = PLNet.load_from_checkpoint(checkpoint_path=chktpath[0], weights_only=False, map_location=self.device, **overrides)
         except RuntimeError:
-            model = PLNet_new.load_from_checkpoint(checkpoint_path=chktpath[0], weights_only=False, map_location=self.device)
+            model = PLNet_new.load_from_checkpoint(checkpoint_path=chktpath[0], weights_only=False, map_location=self.device, **overrides)
 
         model.eval()
         model.to(self.device)
@@ -618,10 +647,13 @@ class SegmentationModelUnet3D(SegmentationModel):
         """Builds the (channels, *spatial) float input tensor for one cutout mask."""
         arr = input_nii.get_seg_array().astype(np.int16)
         target = from_numpy(arr)
-        target[target >= n_classes] = 0
         if n_classes != 1:
+            # one-hot network: a label outside the channel range has no channel, so it is dropped
+            target[target >= n_classes] = 0
             return F.one_hot(target.to(torch.int64), num_classes=n_classes).permute(3, 0, 1, 2).to(torch.float32)
-        # legacy single-channel network
+        # Legacy single-channel network: the label id itself is the intensity, so it must not be clamped against
+        # n_classes -- with n_classes == 1 that zeroed every foreground voxel and the network saw an empty volume,
+        # which made every cutout prediction empty ("Zero at cutout center") and the instance phase return EMPTY.
         return (target.to(torch.float32) / LEGACY_LABEL_NORMALIZATION).unsqueeze(0)
 
     def _forward_argmax(self, batch: torch.Tensor, amp: bool = False) -> np.ndarray:
