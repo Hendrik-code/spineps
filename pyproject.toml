@@ -30,11 +30,15 @@ TPTBox = "^1.0.0"
 antspyx = "0.6.3"
 rich = "^13.6.0"
 monai="^1.3.0"
+# monai (1.6.2, the newest 1.x in December 2026) decorates a class in monai.networks.nets.dints with
+# torch.jit.interface, which torch 2.16 no longer has, so importing monai.networks.nets fails there.
+# Raise the cap once a monai release no longer uses it.
+torch = "<2.16"
 TypeSaveArgParse="^1.0.1"
 # nnunetv2/acvl-utils/blosc2/python-gdcm back TPTBox's nnU-Net inference path
 # (TPTBox.segmentation.nnUnet_utils.inference_api). TPTBox 1.0 moved them into its optional `seg`
 # extra, so they are required here rather than pulled in transitively; pinned directly to control
-# the resolved versions. torch comes in via pytorch-lightning, batchgenerators via nnunetv2.
+# the resolved versions. torch comes in via pytorch-lightning (capped above), batchgenerators via nnunetv2.
 python-gdcm = [
   { version = "==3.0.25", python = ">=3.9,<3.10" },
 ]
