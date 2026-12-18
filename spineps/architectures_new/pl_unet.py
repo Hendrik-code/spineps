@@ -68,11 +68,15 @@ class PLNet(pl.LightningModule):
 
         super().__init__()
         self.save_hyperparameters()
+        # `channelwise` was added to the training options after some checkpoints were already written, and their
+        # saved hyperparameters therefore do not carry it. Those predate the channel-wise input, so the single-channel
+        # layout is the right default; reading the attribute directly raised AttributeError and made such a
+        # checkpoint unloadable.
         self.network = Unet3D(
             dim=dim,
             dim_mults=(1, 2, 4, 8),
             out_dim=4,
-            channels=1 if not opt.channelwise else num_channels,
+            channels=num_channels if getattr(opt, "channelwise", False) else 1,
         )
 
         self.do2D = False
