@@ -23,6 +23,12 @@ jobs:
           # cannot be installed without building antspyx from source.
           - os: windows-latest
             python-version: "3.9"
+          # ubuntu-latest is Ubuntu 26.04, for which setup-python has no Python 3.9 build: 3.9 runs on 24.04.
+          - os: ubuntu-latest
+            python-version: "3.9"
+        include:
+          - os: ubuntu-24.04
+            python-version: "3.9"
 
     steps:
     - uses: actions/checkout@v4
